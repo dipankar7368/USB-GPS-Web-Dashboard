@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="GPS">
+<meta name="theme-color" content="#14201a">
+<meta name="description" content="Live GPS dashboard: USB serial NMEA, satellites, map and trail.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>GPS Dashboard</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{--bg:#e8eee4;--panel:#f6f8f3;--ink:#1c2a22;--mute:#5f7266;--line:#c5d0c2;--acc:#1b4fd8;--ok:#14803c;--bad:#b42318;--term:#14201a;--termink:#b9f0c8}
+@media (prefers-color-scheme:dark){:root{--bg:#101813;--panel:#17221b;--ink:#e3ece5;--mute:#8aa092;--line:#2b3a30;--acc:#7aa2ff;--ok:#4ade80;--bad:#f87171;--term:#0a110d;--termink:#b9f0c8}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:16px 24px;border-bottom:1px solid var(--line)}
+h1{font-size:20px;margin:0;font-weight:650}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button,select{font:inherit;padding:7px 14px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button.primary{background:var(--acc);border-color:var(--acc);color:#fff}
+button:focus-visible,select:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--mute)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--line)}
+.dot.on{background:var(--ok)}.dot.err{background:var(--bad)}
+main{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:16px;padding:16px 24px 24px}
+@media(max-width:860px){main{grid-template-columns:1fr}#secPos,#secSat,#secMap{grid-column:1;grid-row:auto}#secMap{min-height:340px}}
+section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+h2{font-size:15px;margin:0 0 12px;font-weight:650}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px 18px}
+.k{font-size:12.5px;color:var(--mute)}
+.v{font:600 20px/1.25 Consolas,"SF Mono",monospace;font-variant-numeric:tabular-nums;word-break:break-all}
+.v small{font-size:12px;font-weight:400;color:var(--mute)}
+.big .v{font-size:28px}
+.big{grid-column:span 2}
+#secPos{grid-column:1;grid-row:1}
+#secSat{grid-column:1;grid-row:2}
+#secMap{grid-column:2;grid-row:1/3;display:flex;flex-direction:column;min-height:460px}
+#map{flex:1;min-height:380px;border-radius:6px;border:1px solid var(--line);z-index:0}
+.mapbar{flex-wrap:wrap;gap:8px;display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.mapbar h2{margin:0}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{border:0;border-radius:0;padding:4px 12px;font-size:13px;background:var(--panel)}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button.on{background:var(--acc);color:#fff}
+.mapbar label{font-size:13px;color:var(--mute);display:flex;gap:6px;align-items:center;cursor:pointer}
+.mapnote{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:20px;color:var(--mute);font-size:14px;z-index:500;pointer-events:none}
+.src{display:grid;grid-template-columns:1fr 1fr;gap:16px;grid-column:1/-1}
+@media(max-width:860px){.src{grid-template-columns:1fr}}
+.tag{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--mute);margin-left:8px;font-weight:400}
+#sky{width:100%;max-width:340px;display:block;margin:0 auto}
+#snr{display:flex;align-items:flex-end;gap:3px;height:90px;margin-top:12px;border-bottom:1px solid var(--line)}
+#snr div{flex:1;min-width:6px;background:var(--acc);border-radius:2px 2px 0 0;position:relative}
+#snr div.off{background:var(--line)}
+#snr span{position:absolute;top:100%;left:50%;transform:translateX(-50%);font-size:9px;color:var(--mute);margin-top:2px}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12.5px;color:var(--mute);margin-top:22px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px}
+#term{background:var(--term);color:var(--termink);font:12.5px/1.45 Consolas,"SF Mono",monospace;height:220px;overflow:auto;padding:10px;border-radius:6px;white-space:pre-wrap;word-break:break-all}
+.msg{color:var(--mute);font-size:13px;margin:8px 0 0}
+
+/* ---------- phone + PC responsive ---------- */
+html{-webkit-text-size-adjust:100%}
+body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right);padding-bottom:env(safe-area-inset-bottom)}
+header{padding-top:calc(16px + env(safe-area-inset-top))}
+button,select{touch-action:manipulation}
+#secNote{display:none;grid-column:1/-1}
+.no-serial #secNote{display:block}
+.no-serial #btnSerial,.no-serial #baud,.no-serial #secSat,.no-serial .src{display:none}
+.no-serial #btnGeo{background:var(--acc);border-color:var(--acc);color:#fff}
+@media(max-width:860px){
+  main{grid-template-columns:minmax(0,1fr)}
+  #secPos,#secSat,#secMap,#secNote{grid-column:1;grid-row:auto}
+  header{padding:calc(10px + env(safe-area-inset-top)) 14px 10px}
+  main{padding:12px 14px 20px;gap:12px}
+  section{padding:14px}
+  .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 14px}
+  .v{font-size:17px}.big .v{font-size:21px}
+  #secMap{height:62vh;min-height:360px}
+  #term{height:170px;font-size:11.5px}
+  #sky{max-width:300px}
+  button,select{min-height:42px}
+  .seg button{min-height:34px}
+  .mapbar button{min-height:34px}
+}
+@media(max-width:560px){
+  h1{font-size:18px}
+  header .bar{width:100%}
+  header .bar>*{flex:1 1 auto}
+  .big{grid-column:1/-1}
+  .big .v{font-size:24px}
+  #snr span{font-size:8px}
+}
+
+/* ---------- visual polish ---------- */
+section{border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+h2{font-size:12px;letter-spacing:.07em;text-transform:uppercase;color:var(--mute)}
+.big .v{color:var(--acc)}
+.chip{display:inline-flex;align-items:center;gap:8px;padding:5px 12px;border:1px solid var(--line);border-radius:99px;background:var(--panel);font-size:13px;white-space:nowrap}
+.chip .dot{flex:none}
+#btnRaw{display:none}
+
+/* ---------- phone landscape: everything on one screen ---------- */
+@media (orientation:landscape) and (max-height:520px){
+  html,body{height:100%;overflow:hidden}
+  body{display:flex;flex-direction:column;height:100dvh}
+  header{flex:none;flex-wrap:nowrap;padding:4px 10px;gap:8px}
+  h1{display:none}
+  header .bar{flex-wrap:nowrap;gap:6px;width:auto;margin-left:auto}
+  header .bar>*{flex:none}
+  button,select{min-height:30px;padding:3px 10px;font-size:13px}
+  #btnRaw{display:inline-block}
+  .chip{padding:3px 10px;font-size:12px}
+  main{flex:1;min-height:0;grid-template-columns:minmax(240px,31%) minmax(0,1fr) minmax(160px,22%);grid-template-rows:minmax(0,1fr);gap:8px;padding:8px 10px}
+  main>section{min-height:0;padding:8px 10px;overflow:hidden}
+  #secPos{grid-column:1;grid-row:1;overflow:auto}
+  #secMap{grid-column:2;grid-row:1;height:auto;min-height:0}
+  #secSat{grid-column:3;grid-row:1;display:flex;flex-direction:column}
+  .no-serial #secNote{grid-column:3;grid-row:1;overflow:auto}
+  h2{font-size:11px;margin:0 0 6px}
+  .tag,#mapLink,#secSat .msg,.mapbar h2{display:none}
+  .grid{grid-template-columns:1fr 1fr;gap:3px 10px}
+  .big{grid-column:1/-1}
+  .k{font-size:10px;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .v{font-size:12.5px;line-height:1.15;white-space:nowrap}
+  .big .v{font-size:17px}
+  .big .v small{display:none}
+  #secPos{padding:6px 10px}
+  .mapbar{margin-bottom:6px;gap:6px;justify-content:flex-start}
+  .mapbar label{margin-left:auto}
+  .mapbar label{font-size:11px}
+  .seg button,.mapbar button{min-height:26px!important;padding:2px 9px!important;font-size:11.5px!important}
+  #sky{flex:1;min-height:0;width:100%;max-width:none}
+  .legend{margin-top:2px;font-size:10px;gap:2px 8px}
+  #snr{height:44px;margin:4px 0 14px}
+  .src{display:none}
+  body.show-raw .src{display:flex;flex-direction:column;position:fixed;inset:44px 8px 8px;z-index:1000;overflow:auto;gap:8px;background:var(--bg);padding:0}
+  body.show-raw .src section{overflow:visible}
+  body.show-raw #term{height:130px}
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>GPS Dashboard</h1>
+  <div class="chip" id="chip"><span class="dot" id="chipDot"></span><span id="chipTxt">Not connected</span></div>
+  <div class="bar">
+    <select id="baud" aria-label="Baud rate">
+      <option>4800</option><option selected>9600</option><option>19200</option><option>38400</option><option>57600</option><option>115200</option>
+    </select>
+    <button id="btnSerial" class="primary">Connect USB serial</button>
+    <button id="btnRaw">Raw</button>
+    <button id="btnGeo">Start browser GPS</button>
+    <button id="btnInstall" hidden>Install app</button>
+  </div>
+</header>
+
+<main>
+  <section id="secPos">
+    <h2>Position <span class="tag" id="posSrc">no data</span></h2>
+    <div class="grid">
+      <div class="big"><div class="k">Latitude</div><div class="v" id="lat">--</div></div>
+      <div class="big"><div class="k">Longitude</div><div class="v" id="lon">--</div></div>
+      <div><div class="k">Altitude</div><div class="v" id="alt">--</div></div>
+      <div><div class="k">Speed</div><div class="v" id="spd">--</div></div>
+      <div><div class="k">Heading</div><div class="v" id="hdg">--</div></div>
+      <div><div class="k">Accuracy / HDOP</div><div class="v" id="acc">--</div></div>
+      <div><div class="k">Time (UTC)</div><div class="v" id="time">--</div></div>
+      <div><div class="k">Date (UTC)</div><div class="v" id="date">--</div></div>
+      <div><div class="k">Local time</div><div class="v" id="local">--</div></div>
+      <div><div class="k">Fix</div><div class="v" id="fix">--</div></div>
+      <div><div class="k">Satellites used / in view</div><div class="v" id="sats">--</div></div>
+      <div><div class="k">PDOP / VDOP</div><div class="v" id="dop">--</div></div>
+      <div><div class="k">Distance travelled</div><div class="v" id="dist">0 <small>m</small></div></div>
+    </div>
+    <p class="msg" id="mapLink"></p>
+  </section>
+
+  <section id="secMap">
+    <div class="mapbar"><h2>Map</h2><div class="seg" id="mapMode" role="group" aria-label="Map view"><button data-m="street">Street</button><button data-m="sat" class="on">Satellite</button><button data-m="hybrid">Hybrid</button></div><label><input type="checkbox" id="follow" checked> Follow position</label><button id="btnTrail" style="padding:4px 12px;font-size:13px">Clear trail</button><button id="btnGpx" style="padding:4px 12px;font-size:13px">Save GPX</button><button id="btnCsv" style="padding:4px 12px;font-size:13px">Save CSV</button></div>
+    <div style="position:relative;flex:1;display:flex"><div id="map" style="flex:1"></div><div class="mapnote" id="mapNote">Waiting for a position…</div></div>
+  </section>
+
+  <section id="secNote">
+    <h2>Phone / browser mode</h2>
+    <p class="msg" style="margin:0">This browser shows the device's own GPS: position, altitude, speed, heading, map and trail. USB GPS modules need Chrome or Edge on a PC, or Chrome on Android opened from the https link (not a local file). Safari and iPhone browsers cannot read USB devices.</p>
+  </section>
+
+  <section id="secSat">
+    <h2>Satellites <span class="tag">from serial NMEA</span></h2>
+    <svg id="sky" viewBox="-110 -110 220 220" role="img" aria-label="Sky plot of satellites"></svg>
+    <div class="legend">
+      <span><i style="background:#1b4fd8"></i>GPS</span><span><i style="background:#d97706"></i>GLONASS</span>
+      <span><i style="background:#0f9d6b"></i>Galileo</span><span><i style="background:#c026d3"></i>BeiDou</span>
+      <span><i style="background:#64748b"></i>Other</span>
+    </div>
+    <div id="snr"></div>
+    <p class="msg" style="margin-top:22px">Bar height is signal strength (SNR, dB-Hz). Grey bars are not tracked.</p>
+  </section>
+
+  <div class="src">
+    <section>
+      <h2>Serial connection</h2>
+      <div class="grid">
+        <div><div class="k">Status</div><div class="v" id="sStat"><span class="dot" id="sDot"></span> disconnected</div></div>
+        <div><div class="k">USB vendor : product</div><div class="v" id="sUsb">--</div></div>
+        <div><div class="k">Baud rate</div><div class="v" id="sBaud">--</div></div>
+        <div><div class="k">Sentences / errors</div><div class="v" id="sCount">0 / 0</div></div>
+        <div><div class="k">Bytes received</div><div class="v" id="sBytes">0</div></div>
+        <div><div class="k">Last sentence</div><div class="v" id="sLast">--</div></div>
+      </div>
+      <p class="msg" id="sMsg">Plug in the USB-to-serial converter with the GPS module, then press Connect USB serial and choose its port.</p>
+    </section>
+    <section>
+      <h2>Serial output (raw NMEA) <button id="btnClear" style="float:right;padding:3px 10px;font-size:13px">Clear</button></h2>
+      <div id="term" aria-live="off"></div>
+    </section>
+  </div>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const HAS_SER = 'serial' in navigator, HAS_USB = 'usb' in navigator;
+const ANDROID = /Android/i.test(navigator.userAgent);
+const PREFER_USB = HAS_USB && (ANDROID || !HAS_SER);      // phones use WebUSB by default
+const CONN_LABEL = PREFER_USB ? 'Connect USB (OTG)' : 'Connect USB serial';
+const store = {get:k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set:(k, v) => { try { localStorage.setItem(k, v); } catch (e) {} }};
+if (!HAS_SER && !HAS_USB) document.documentElement.classList.add('no-serial');
+$('btnSerial').textContent = CONN_LABEL;
+{ const sb = store.get('gps-baud'); if (sb) $('baud').value = sb; $('baud').onchange = () => store.set('gps-baud', $('baud').value); }
+if (PREFER_USB) $('sMsg').textContent = 'Phone USB mode: plug the USB-to-serial adapter into the phone with an OTG cable, press Connect USB (OTG) and allow access. Works with CH340, CP210x, FTDI and CDC (u-blox style) adapters.';
+
+/* keep the screen awake while tracking (phones) */
+let wl = null;
+async function updateAwake(){
+  const want = (typeof watchId !== 'undefined' && watchId !== null) || !!port || !!usb;
+  try {
+    if (want && 'wakeLock' in navigator && !wl) { wl = await navigator.wakeLock.request('screen'); wl.addEventListener('release', () => { wl = null; }); }
+    else if (!want && wl) { await wl.release(); wl = null; }
+  } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') updateAwake(); });
+const S = {sats:{}, gnss:{}, st:{count:0, err:0, bytes:0}, serialPos:false};
+const TALK = {GP:'GPS',GL:'GLONASS',GA:'Galileo',GB:'BeiDou',BD:'BeiDou',GQ:'QZSS',GN:'GNSS'};
+const COL = {GPS:'#1b4fd8',GLONASS:'#d97706',Galileo:'#0f9d6b',BeiDou:'#c026d3'};
+
+/* ---------- display helpers ---------- */
+const fmtDeg = (v, pos, neg) => {
+  const h = v >= 0 ? pos : neg, a = Math.abs(v), d = Math.floor(a), m = (a - d) * 60;
+  return a.toFixed(6) + '° ' + h + ' <small>' + d + '°' + m.toFixed(4) + '′</small>';
+};
+function setPos(o){
+  if (o.alt != null) S.alt = o.alt;
+  if (o.spd != null) S.spd = o.spd;
+  if (o.lat != null) updateMap(o.lat, o.lon, o.accM);
+  if (o.lat != null) $('lat').innerHTML = fmtDeg(o.lat, 'N', 'S');
+  if (o.lon != null) $('lon').innerHTML = fmtDeg(o.lon, 'E', 'W');
+  if (o.alt != null) $('alt').innerHTML = o.alt.toFixed(1) + ' <small>m</small>';
+  if (o.spd != null) $('spd').innerHTML = (o.spd * 3.6).toFixed(1) + ' <small>km/h</small>';
+  if (o.hdg != null) $('hdg').innerHTML = o.hdg.toFixed(0) + '<small>°</small>';
+  if (o.acc != null) $('acc').innerHTML = o.acc;
+  if (o.lat != null) $('mapLink').innerHTML = '<a href="https://www.openstreetmap.org/?mlat=' + o.lat + '&mlon=' + o.lon + '#map=17/' + o.lat + '/' + o.lon + '" target="_blank" rel="noopener">Open this position on OpenStreetMap</a>';
+}
+function setTime(d){
+  if (!d || isNaN(d)) return;
+  S.gpsTime = d;
+  $('time').textContent = d.toISOString().slice(11, 19);
+  $('date').textContent = d.toISOString().slice(0, 10);
+  $('local').textContent = d.toLocaleTimeString();
+}
+setInterval(() => { if (!S.serialPos && !S.geoOn) $('local').textContent = new Date().toLocaleTimeString(); }, 1000);
+
+/* ---------- map ---------- */
+let map = null, dot = null, ring = null, firstFix = true, trail = null, trailBg = null;
+let lastPt = null, totalM = 0, rec = [];
+const hav = (a, b, c, d) => {
+  const R = 6371008.8, r = Math.PI / 180, dLa = (c - a) * r, dLo = (d - b) * r;
+  const x = Math.sin(dLa / 2) ** 2 + Math.cos(a * r) * Math.cos(c * r) * Math.sin(dLo / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(x));
+};
+function addTrail(lat, lon, accM){
+  const minStep = Math.max(3, (accM || 0) / 2);   // ignore jitter while standing still
+  if (lastPt) {
+    const d = hav(lastPt[0], lastPt[1], lat, lon);
+    if (d < minStep) return;
+    totalM += d;
+  }
+  lastPt = [lat, lon];
+  rec.push({t:(S.gpsTime || new Date()).toISOString(), lat, lon, alt:S.alt, spd:S.spd});
+  if (trail) { trail.addLatLng(lastPt); trailBg.addLatLng(lastPt); }
+  $('dist').innerHTML = totalM < 1000 ? totalM.toFixed(0) + ' <small>m</small>' : (totalM / 1000).toFixed(2) + ' <small>km</small>';
+}
+function saveFile(name, text, mime){
+  const a = document.createElement('a'), url = URL.createObjectURL(new Blob([text], {type:mime}));
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+const stamp = () => new Date().toISOString().replace(/[-:]/g, '').slice(0, 15);
+function exportTrail(kind){
+  if (!rec.length) { $('mapLink').textContent = 'No trail recorded yet. Move a little, then save.'; return; }
+  if (kind === 'gpx') {
+    const pts = rec.map(p => '      <trkpt lat="' + p.lat.toFixed(7) + '" lon="' + p.lon.toFixed(7) + '">' + (p.alt != null ? '<ele>' + p.alt.toFixed(1) + '</ele>' : '') + '<time>' + p.t + '</time></trkpt>').join('\n');
+    saveFile('gps-trail-' + stamp() + '.gpx', '<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="GPS Dashboard" xmlns="http://www.topografix.com/GPX/1/1">\n  <trk><name>GPS Dashboard trail</name><trkseg>\n' + pts + '\n  </trkseg></trk>\n</gpx>\n', 'application/gpx+xml');
+  } else {
+    const rows = rec.map(p => [p.t, p.lat.toFixed(7), p.lon.toFixed(7), p.alt != null ? p.alt.toFixed(1) : '', p.spd != null ? (p.spd * 3.6).toFixed(1) : ''].join(','));
+    saveFile('gps-trail-' + stamp() + '.csv', 'time_utc,latitude,longitude,altitude_m,speed_kmh\n' + rows.join('\n') + '\n', 'text/csv');
+  }
+}
+$('btnGpx').onclick = () => exportTrail('gpx');
+$('btnCsv').onclick = () => exportTrail('csv');
+$('btnTrail').onclick = () => {
+  totalM = 0; lastPt = null; rec = [];
+  if (trail) { trail.setLatLngs([]); trailBg.setLatLngs([]); }
+  $('dist').innerHTML = '0 <small>m</small>';
+};
+if (typeof L !== 'undefined') {
+  map = L.map('map', {zoomControl:true}).setView([20, 0], 2);
+  const esri = 'https://server.arcgisonline.com/ArcGIS/rest/services/';
+  const layers = {
+    street: [L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'})],
+    sat: [L.tileLayer(esri + 'World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxZoom:19, maxNativeZoom:18, attribution:'Imagery &copy; Esri, Maxar, Earthstar Geographics'})],
+    hybrid: [L.tileLayer(esri + 'World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxZoom:19, maxNativeZoom:18, attribution:'Imagery &copy; Esri, Maxar, Earthstar Geographics'}),
+             L.tileLayer(esri + 'Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {maxZoom:19, maxNativeZoom:18})]
+  };
+  let cur = 'sat';
+  const setMode = m => {
+    layers[cur].forEach(l => map.removeLayer(l)); cur = m;
+    layers[m].forEach(l => l.addTo(map));
+    document.querySelectorAll('#mapMode button').forEach(b => b.classList.toggle('on', b.dataset.m === m));
+  };
+  layers.sat.forEach(l => l.addTo(map));
+  document.querySelectorAll('#mapMode button').forEach(b => b.onclick = () => setMode(b.dataset.m));
+  trailBg = L.polyline([], {color:'#ffffff', weight:7, opacity:.75, lineJoin:'round'}).addTo(map);
+  trail = L.polyline([], {color:'#1b4fd8', weight:4, opacity:1, lineJoin:'round'}).addTo(map);
+  dot = L.circleMarker([0, 0], {radius:8, color:'#fff', weight:3, fillColor:'#1b4fd8', fillOpacity:1});
+  ring = L.circle([0, 0], {radius:0, color:'#1b4fd8', weight:1, fillOpacity:.12});
+  setTimeout(() => map.invalidateSize(), 300);
+  addEventListener('resize', () => map.invalidateSize());
+} else {
+  $('mapNote').textContent = 'The map needs an internet connection to load (Leaflet and OpenStreetMap tiles).';
+}
+function updateMap(lat, lon, accM){
+  addTrail(lat, lon, accM);
+  if (!map) return;
+  const ll = [lat, lon];
+  $('mapNote').style.display = 'none';
+  if (!map.hasLayer(dot)) { ring.addTo(map); dot.addTo(map); }
+  dot.setLatLng(ll); ring.setLatLng(ll); ring.setRadius(accM || 0);
+  dot.bindTooltip(lat.toFixed(6) + ', ' + lon.toFixed(6));
+  if (firstFix) { map.setView(ll, 17); firstFix = false; }
+  else if ($('follow').checked) map.panTo(ll);
+}
+
+/* ---------- browser geolocation ---------- */
+let watchId = null;
+$('btnGeo').onclick = () => {
+  if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; S.geoOn = false; $('btnGeo').textContent = 'Start browser GPS'; updateAwake(); return; }
+  if (!navigator.geolocation) { $('mapLink').textContent = 'This browser has no geolocation support.'; return; }
+  S.geoOn = true; $('btnGeo').textContent = 'Stop browser GPS'; setTimeout(updateAwake, 0);
+  watchId = navigator.geolocation.watchPosition(p => {
+    if (S.serialPos) return;
+    const c = p.coords;
+    setPos({lat:c.latitude, lon:c.longitude, alt:c.altitude, spd:c.speed, hdg:c.heading,
+            acc:'±' + (c.accuracy || 0).toFixed(0) + ' <small>m</small>', accM:c.accuracy});
+    if (c.altitude == null) $('alt').textContent = 'n/a';
+    setTime(new Date(p.timestamp));
+    $('posSrc').textContent = 'browser location';
+    $('fix').textContent = 'Browser';
+  }, e => { $('mapLink').textContent = 'Location error: ' + e.message; },
+  {enableHighAccuracy:true, maximumAge:0, timeout:20000});
+};
+
+/* ---------- NMEA parsing ---------- */
+function checksumOK(line){
+  const i = line.indexOf('*'); if (i < 0) return true;
+  let x = 0; for (let k = 1; k < i; k++) x ^= line.charCodeAt(k);
+  return x === parseInt(line.slice(i + 1, i + 3), 16);
+}
+const toDeg = (s, h) => {
+  if (!s) return null; const dot = s.indexOf('.'), d = parseInt(s.slice(0, dot - 2), 10), m = parseFloat(s.slice(dot - 2));
+  const v = d + m / 60; return (h === 'S' || h === 'W') ? -v : v;
+};
+function utc(t, d){
+  if (!t || t.length < 6) return null;
+  const hh = +t.slice(0, 2), mm = +t.slice(2, 4), ss = +t.slice(4, 6);
+  let Y, M, D;
+  if (d && d.length === 6) { D = +d.slice(0, 2); M = +d.slice(2, 4) - 1; Y = 2000 + +d.slice(4, 6); }
+  else { const n = new Date(); Y = n.getUTCFullYear(); M = n.getUTCMonth(); D = n.getUTCDate(); }
+  return new Date(Date.UTC(Y, M, D, hh, mm, ss));
+}
+const FIXQ = ['No fix','GPS','DGPS','PPS','RTK fixed','RTK float','Estimated'];
+
+function parse(line){
+  if (line[0] !== '$') return;
+  if (!checksumOK(line)) { S.st.err++; return; }
+  S.st.count++;
+  const f = line.split('*')[0].split(','), id = f[0].slice(1), talker = id.slice(0, 2), type = id.slice(2);
+  S.serialPos = true; $('posSrc').textContent = 'USB serial NMEA'; $('sLast').textContent = id;
+  if (type === 'GGA') {
+    const lat = toDeg(f[2], f[3]), lon = toDeg(f[4], f[5]), q = +f[6] || 0;
+    $('fix').textContent = FIXQ[q] || 'Fix ' + q;
+    $('sats').innerHTML = (f[7] || 0) + ' / ' + (S.inView ?? '--');
+    if (q > 0 && lat != null) setPos({lat, lon, alt:f[9] ? parseFloat(f[9]) : null, acc:(f[8] || '--') + ' <small>HDOP</small>'});
+    else if (q === 0) { $('lat').textContent = $('lon').textContent = 'searching…'; }
+    const t = utc(f[1]); if (t && !S.haveDate) setTime(t);
+  } else if (type === 'RMC') {
+    const t = utc(f[1], f[9]); S.haveDate = !!f[9]; setTime(t);
+    if (f[2] === 'A') setPos({lat:toDeg(f[3], f[4]), lon:toDeg(f[5], f[6]),
+      spd:f[7] ? parseFloat(f[7]) * 0.514444 : null, hdg:f[8] ? parseFloat(f[8]) : null});
+  } else if (type === 'GLL' && f[6] === 'A') {
+    setPos({lat:toDeg(f[1], f[2]), lon:toDeg(f[3], f[4])});
+  } else if (type === 'GSA') {
+    $('dop').textContent = (f[15] || '--') + ' / ' + (f[17] || '--');
+  } else if (type === 'GSV') {
+    const sys = TALK[talker] || talker;
+    if (+f[2] === 1) { S.gnss[sys] = {}; }
+    S.gnss[sys] = S.gnss[sys] || {};
+    for (let i = 4; i + 3 < f.length + 3; i += 4) {
+      if (!f[i]) continue;
+      S.gnss[sys][f[i]] = {prn:f[i], el:+f[i + 1], az:+f[i + 2], snr:f[i + 3] === '' || f[i + 3] === undefined ? null : +f[i + 3], sys};
+    }
+    if (+f[2] === +f[1]) { drawSats(); }
+  }
+}
+
+function drawSats(){
+  const all = Object.values(S.gnss).flatMap(o => Object.values(o));
+  S.inView = all.length;
+  const used = all.filter(s => s.snr != null).length;
+  const sv = $('sats').innerHTML.split(' / ')[0] || '--';
+  $('sats').innerHTML = sv + ' / ' + all.length;
+  const svg = $('sky'); let h = '';
+  [90, 60, 30].forEach(r => h += '<circle r="' + r * 100 / 90 + '" fill="none" stroke="var(--line)"/>');
+  h += '<line x1="-100" x2="100" stroke="var(--line)"/><line y1="-100" y2="100" stroke="var(--line)"/>';
+  [['N',0,-102],['E',102,0],['S',0,106],['W',-104,0]].forEach(([t,x,y]) => h += '<text x="' + x + '" y="' + y + '" font-size="9" fill="var(--mute)" text-anchor="middle" dominant-baseline="middle">' + t + '</text>');
+  all.forEach(s => {
+    const r = (90 - s.el) / 90 * 100, a = s.az * Math.PI / 180, x = r * Math.sin(a), y = -r * Math.cos(a);
+    const c = COL[s.sys] || '#64748b';
+    h += '<g opacity="' + (s.snr == null ? .4 : 1) + '"><circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="8" fill="' + c + '"/><text x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" font-size="8" fill="#fff" text-anchor="middle" dominant-baseline="central">' + s.prn + '</text></g>';
+  });
+  svg.innerHTML = h;
+  const bars = all.slice().sort((a, b) => (COL[a.sys] ? a.sys : 'z').localeCompare(b.sys) || a.prn - b.prn);
+  $('snr').innerHTML = bars.map(s => '<div class="' + (s.snr == null ? 'off' : '') + '" style="height:' + Math.max(4, (s.snr || 8) / 55 * 100) + '%;' + (s.snr == null ? '' : 'background:' + (COL[s.sys] || '#64748b')) + '" title="' + s.sys + ' ' + s.prn + ': ' + (s.snr ?? '--') + ' dB-Hz"><span>' + s.prn + '</span></div>').join('');
+}
+
+/* ---------- Web Serial ---------- */
+let port = null, reader = null, keepReading = false;
+const term = $('term');
+function log(txt){
+  term.textContent += txt;
+  if (term.textContent.length > 20000) term.textContent = term.textContent.slice(-12000);
+  term.scrollTop = term.scrollHeight;
+}
+function status(ok, text, err){
+  $('sDot').className = 'dot' + (ok ? ' on' : err ? ' err' : '');
+  $('sStat').innerHTML = '<span class="dot ' + (ok ? 'on' : err ? 'err' : '') + '" id="sDot"></span> ' + text;
+}
+$('btnClear').onclick = () => term.textContent = '';
+
+$('btnSerial').onclick = () => {
+  if (port || usb) { store.set('gps-auto', '0'); return disconnect(); }
+  if (PREFER_USB) return connectUsb();
+  if (HAS_SER) return connectSerial();
+  $('sMsg').textContent = 'USB is not available in this browser. Use Chrome or Edge on a PC or Android (open over https or from your own computer).';
+};
+async function connectSerial(p){
+  try {
+    port = p || await navigator.serial.requestPort();
+    const baud = +$('baud').value;
+    await port.open({baudRate:baud});
+    const info = port.getInfo ? port.getInfo() : {};
+    $('sUsb').textContent = info.usbVendorId != null ? info.usbVendorId.toString(16).padStart(4, '0') + ' : ' + info.usbProductId.toString(16).padStart(4, '0') : 'n/a';
+    $('sBaud').textContent = baud;
+    status(true, 'connected'); store.set('gps-auto', '1');
+    $('sMsg').textContent = 'Receiving. If you see garbage characters, disconnect and try another baud rate (9600 is common, 115200 for newer modules).';
+    $('btnSerial').textContent = 'Disconnect'; updateAwake();
+    readLoop();
+  } catch (e) {
+    port = null; status(false, 'failed', true);
+    $('sMsg').textContent = e.name === 'NotFoundError' ? 'No port selected, or none found. Check the cable and adapter.' : 'Could not open port: ' + e.message + ' (close other programs using it, such as a serial monitor).';
+  }
+}
+
+const dec = new TextDecoder(); let buf = '';
+function feed(value){
+  S.st.bytes += value.length;
+  const t = dec.decode(value, {stream:true}); buf += t; log(t);
+  let i;
+  while ((i = buf.search(/\r?\n/)) >= 0) { const ln = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (ln) parse(ln); }
+  if (buf.length > 2000) buf = '';
+  $('sCount').textContent = S.st.count + ' / ' + S.st.err;
+  $('sBytes').textContent = S.st.bytes.toLocaleString();
+}
+async function readLoop(){
+  keepReading = true;
+  while (port && port.readable && keepReading) {
+    reader = port.readable.getReader();
+    try {
+      while (true) {
+        const {value, done} = await reader.read();
+        if (done) break;
+        feed(value);
+      }
+    } catch (e) {
+      status(false, 'read error', true); $('sMsg').textContent = 'Read error: ' + e.message + '. The cable may have been unplugged.';
+      keepReading = false;
+    } finally { reader.releaseLock(); }
+  }
+  if (!keepReading && port) disconnect(true);
+}
+async function disconnect(quiet){
+  keepReading = false; usbRun = false;
+  if (usb) { try { await usb.close(); } catch (e) {} usb = null; }
+  try { if (reader) await reader.cancel(); } catch (e) {}
+  try { if (port) await port.close(); } catch (e) {}
+  port = null; S.serialPos = false; updateAwake();
+  $('btnSerial').textContent = CONN_LABEL;
+  if (!quiet) status(false, 'disconnected');
+}
+
+/* ---------- phone USB mode (WebUSB: CH340, CP210x, FTDI, CDC) ---------- */
+let usb = null, usbRun = false;
+async function connectUsb(given){
+  const baud = +$('baud').value;
+  try {
+    usb = given || await navigator.usb.requestDevice({filters:[{vendorId:0x1a86},{vendorId:0x10c4},{vendorId:0x0403},{classCode:0x02},{classCode:0x0a}]});
+    await usb.open();
+    if (!usb.configuration) await usb.selectConfiguration(1);
+    let ctrl = null, data = null, inEp = null;
+    for (const itf of usb.configuration.interfaces) {
+      const alt = itf.alternates[0];
+      if (alt.interfaceClass === 2) ctrl = itf.interfaceNumber;
+      const i = alt.endpoints.find(e => e.type === 'bulk' && e.direction === 'in');
+      const o = alt.endpoints.find(e => e.type === 'bulk' && e.direction === 'out');
+      if (i && o && data === null) { data = itf.interfaceNumber; inEp = i; }
+    }
+    if (data === null) throw new Error('no bulk data endpoint found');
+    if (ctrl !== null && ctrl !== data) await usb.claimInterface(ctrl);
+    await usb.claimInterface(data);
+    const v = usb.vendorId;
+    const dev = (r, val, idx) => usb.controlTransferOut({requestType:'vendor', recipient:'device', request:r, value:val, index:idx});
+    const ifc = (r, val, d) => usb.controlTransferOut({requestType:'vendor', recipient:'interface', request:r, value:val, index:data}, d);
+    if (v === 0x1a86) {                                   // CH340 / CH341
+      await usb.controlTransferIn({requestType:'vendor', recipient:'device', request:0x5f, value:0, index:0}, 2);
+      await dev(0xa1, 0, 0);
+      let f = Math.floor(1532620800 / baud), dv = 3;
+      while (f > 0xfff0 && dv) { f >>= 3; dv--; }
+      f = 0x10000 - f;
+      await dev(0x9a, 0x1312, (f & 0xff00) | dv | 0x80);
+      await dev(0x9a, 0x0f2c, f & 0xff);
+      await dev(0x9a, 0x2518, 0x00c3);                    // 8N1, rx+tx on
+      try { await dev(0xa4, 0xff9f, 0); } catch (e) {}
+    } else if (v === 0x10c4) {                            // CP210x
+      await ifc(0x00, 1); await ifc(0x1e, 0, new Uint32Array([baud])); await ifc(0x03, 0x0800); try { await ifc(0x07, 0x0303); } catch (e) {}
+    } else if (v === 0x0403) {                            // FTDI
+      const d8 = Math.round(3000000 * 8 / baud), code = [0, 3, 2, 4, 1, 5, 6, 7][d8 & 7];
+      await dev(0x00, 0, 0); await dev(0x03, (d8 >> 3) | ((code & 3) << 14), (code >> 2) & 1);
+      await dev(0x04, 0x0008, 0); await dev(0x02, 0, 0);
+    } else {                                              // CDC ACM
+      try {
+        const lc = new Uint8Array([baud & 255, (baud >> 8) & 255, (baud >> 16) & 255, (baud >> 24) & 255, 0, 0, 8]);
+        await usb.controlTransferOut({requestType:'class', recipient:'interface', request:0x20, value:0, index:ctrl ?? data}, lc);
+        await usb.controlTransferOut({requestType:'class', recipient:'interface', request:0x22, value:3, index:ctrl ?? data});
+      } catch (e) {}
+    }
+    $('sUsb').textContent = v.toString(16).padStart(4, '0') + ' : ' + usb.productId.toString(16).padStart(4, '0');
+    $('sBaud').textContent = baud; status(true, 'connected'); store.set('gps-auto', '1');
+    $('sMsg').textContent = 'Receiving over USB. If you see garbage characters, disconnect and try another baud rate.';
+    $('btnSerial').textContent = 'Disconnect'; updateAwake();
+    usbRun = true;
+    const ps = inEp.packetSize || 64, ftdi = v === 0x0403;
+    while (usbRun && usb) {
+      const r = await usb.transferIn(inEp.endpointNumber, ps);
+      if (r.status === 'ok' && r.data && r.data.byteLength) {
+        const u = new Uint8Array(r.data.buffer, r.data.byteOffset, r.data.byteLength);
+        if (ftdi) { for (let k = 0; k < u.length; k += ps) { const c = u.subarray(k + 2, k + ps); if (c.length) feed(c); } }
+        else feed(u);
+      } else if (r.status === 'stall') await usb.clearHalt('in', inEp.endpointNumber);
+    }
+  } catch (e) {
+    const was = usbRun; usbRun = false;
+    if (usb) { try { await usb.close(); } catch (x) {} }
+    usb = null; S.serialPos = false; $('btnSerial').textContent = CONN_LABEL;
+    status(false, was ? 'read error' : 'failed', true);
+    $('sMsg').textContent = e.name === 'NotFoundError' ? 'No device selected.' : 'USB error: ' + e.message + ' (unplugged, or the device is not supported).';
+  }
+}
+if (HAS_USB) navigator.usb.addEventListener('disconnect', e => { if (usb && e.device === usb) { usbRun = false; status(false, 'unplugged', true); } });
+if ('serial' in navigator) navigator.serial.addEventListener('disconnect', () => { status(false, 'unplugged', true); disconnect(true); });
+
+/* ---------- status chip, fix colour, raw overlay ---------- */
+$('btnRaw').onclick = () => { const on = document.body.classList.toggle('show-raw'); $('btnRaw').textContent = on ? 'Close' : 'Raw'; };
+setInterval(() => {
+  const conn = !!(port || usb), live = conn || !!S.geoOn, fx = $('fix').textContent.trim();
+  const hasFix = fx !== '--' && !/No fix/i.test(fx);
+  $('chipDot').className = 'dot' + (live ? (hasFix ? ' on' : '') : '') + (live && !hasFix ? ' err' : '');
+  $('chipTxt').textContent = (conn ? 'USB ' : S.geoOn ? 'Phone GPS ' : 'Not connected') + (live ? (hasFix ? '· ' + fx + ' · ' + $('sats').textContent.replace(/\s+/g, '') + ' sats' : '· searching…') : '');
+  $('fix').style.color = fx === '--' ? '' : (hasFix ? 'var(--ok)' : 'var(--bad)');
+}, 400);
+
+/* ---------- auto reconnect to the last adapter ---------- */
+async function autoReconnect(){
+  if (store.get('gps-auto') !== '1' || port || usb) return;
+  try {
+    if (PREFER_USB) {
+      const d = (await navigator.usb.getDevices()).find(x => [0x1a86, 0x10c4, 0x0403].includes(x.vendorId) || x.deviceClass === 2);
+      if (d) connectUsb(d);
+    } else if (HAS_SER) {
+      const ps = await navigator.serial.getPorts();
+      if (ps.length) connectSerial(ps[0]);
+    }
+  } catch (e) {}
+}
+if (HAS_USB) navigator.usb.addEventListener('connect', autoReconnect);
+if (HAS_SER) navigator.serial.addEventListener('connect', autoReconnect);
+autoReconnect();
+
+/* ---------- install as app (PWA) ---------- */
+let deferred = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferred = e; $('btnInstall').hidden = false; });
+$('btnInstall').onclick = async () => { if (!deferred) return; deferred.prompt(); await deferred.userChoice; deferred = null; $('btnInstall').hidden = true; };
+addEventListener('appinstalled', () => { $('btnInstall').hidden = true; });
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
