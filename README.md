@@ -130,4 +130,4 @@ Issues and pull requests are welcome. Useful contributions include testing other
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Replace this with your preferred licence and add a `LICENSE` file to the repository.
+MIT, see [LICENSE](LICENSE).
